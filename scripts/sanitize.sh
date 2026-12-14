@@ -149,7 +149,15 @@ systemctl stop '*.timer' 2>/dev/null || true
 systemctl stop docker.service docker.socket containerd.service \
   2>/dev/null || true
 
+step "清理 code-server TLS 证书和私钥"
+systemctl stop 'code-server@*.service'
+for config_dir in /root/.config/code-server /home/*/.config/code-server; do
+  [[ -d "$config_dir" ]] || continue
+  rm -f "$config_dir"/{server.crt,server.key,server.crt.new,server.key.new}
+done
+
 step "清理机器身份"
+rm -f /var/lib/robotinit/initialized
 truncate -s 0 /etc/machine-id
 mkdir -p /var/lib/dbus
 ln -sfn /etc/machine-id /var/lib/dbus/machine-id

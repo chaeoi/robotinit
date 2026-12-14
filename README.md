@@ -2,6 +2,8 @@
 
 面向 NVIDIA Jetson AGX Orin DevKit 的初始化与黄金镜像部署脚本。仓库用于配置机器人运行环境、制作黄金镜像，以及恢复后初始化每台目标机。
 
+code-server 的 HTTPS 和 HTTP 跳转使用同一个 [systemd 配置文件](config/code-server/override.conf)。证书和私钥与 `config.yaml` 一起放在 `~/.config/code-server/`。黄金镜像恢复后，每台设备会在 code-server 首次启动时生成自己的自签名证书。
+
 ## 适用环境
 
 | 项目 | 配置 |

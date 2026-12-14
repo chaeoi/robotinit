@@ -20,6 +20,9 @@
 ```text
 robotinit/
 ├── README.md
+├── config/
+│   └── code-server/
+│       └── override.conf
 ├── docs/
 │   └── guide.md
 └── scripts/
@@ -671,10 +674,11 @@ mkdir -p /home/ubuntu/.config/code-server
 
 ```bash
 cat > /home/ubuntu/.config/code-server/config.yaml <<'EOF'
-bind-addr: 0.0.0.0:80
+bind-addr: 0.0.0.0:443
 auth: password
 password: 123
-cert: false
+cert: /home/ubuntu/.config/code-server/server.crt
+cert-key: /home/ubuntu/.config/code-server/server.key
 EOF
 ```
 
@@ -686,11 +690,10 @@ chmod 600 /home/ubuntu/.config/code-server/config.yaml
 
 字段说明：
 
-- `bind-addr`：监听所有网络接口的80端口。80是特权端口，普通用户需要通过
-  systemd capability 配置才能监听。
+- `bind-addr`：设置 HTTPS 监听地址和端口。
 - `auth: password`：启用密码认证。
 - `password: 123`：设置访问密码。
-- `cert: false`：不在 code-server 内部启用 TLS。
+- `cert` 和 `cert-key`：指向 systemd 启动服务时生成的自签名证书和私钥。
 
 该服务会暴露到局域网，生产环境应通过可信网络、防火墙或反向代理限制访问。
 
@@ -702,23 +705,21 @@ chmod 600 /home/ubuntu/.config/code-server/config.yaml
 curl -fsSL https://code-server.dev/install.sh | sh
 ```
 
-### 6. 为服务授予监听80端口的 capability
+### 6. 安装 HTTPS 和 HTTP 跳转配置
 
-code-server 默认以当前用户运行，不能直接监听80端口。为当前用户的 systemd
-实例创建 drop-in：
+为当前登录用户安装仓库中的 systemd 配置：
 
 ```bash
-sudo mkdir -p "/etc/systemd/system/code-server@${USER}.service.d"
+curl -fsSL https://gitwarp.canghai.org/raw.githubusercontent.com/chaeoi/robotinit/main/config/code-server/override.conf \
+  -o /tmp/code-server-override.conf
 ```
 
 ```bash
-sudo tee "/etc/systemd/system/code-server@${USER}.service.d/override.conf" >/dev/null <<'EOF'
-[Service]
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-EOF
+sudo install -D -m 0644 /tmp/code-server-override.conf \
+  "/etc/systemd/system/code-server@${USER}.service.d/override.conf"
 ```
 
-`AmbientCapabilities=CAP_NET_BIND_SERVICE` 仅授予绑定1024以下端口所需的 capability。
+这一个配置文件让 code-server 以普通用户身份监听 443，并用 systemd 自带工具把 80 端口的连接转进 443。code-server 会对 HTTP 请求返回 HTTPS 跳转。证书和私钥存放在 `~/.config/code-server/`，与 `config.yaml` 放在一起，文件名为 `server.crt` 和 `server.key`，证书名称为 `code-server`。首次启动会生成证书，证书到期后会在下一次服务启动时更新。
 
 ```bash
 sudo systemctl daemon-reload
@@ -735,10 +736,10 @@ sudo systemctl restart code-server@$USER
 ```
 
 - `enable`：设置开机自动启动。
-- `restart`：立即启动服务；如果服务已经运行，则重新创建进程以应用新的 capability。
+- `restart`：立即启动服务；如果服务已经运行，则重新创建进程以应用新的配置和 capability。
 - `$USER`：使用当前登录用户的 systemd 实例，正常情况下为 `ubuntu`。
 
-用 `systemctl is-active code-server@$USER` 确认服务已运行，再从同一局域网用 Jetson 的 IP 或 `m00.local` 打开登录页。
+用 `systemctl is-active code-server@$USER` 确认服务已运行，再从同一局域网访问 `http://m00.local/` 或 Jetson 的 IP，请求会自动跳转到 `https://`。浏览器按默认信任设置会提示自签名证书警告。如果访问端使用系统代理，把设备的 `.local` 地址加入代理直连名单。
 
 ---
 
@@ -763,9 +764,10 @@ curl -fsSL https://gitwarp.canghai.org/raw.githubusercontent.com/chaeoi/robotini
 
 `sanitize.sh` 会：
 
-- 清空 machine-id。
+- 清空 machine-id 并删除上次初始化的 `/var/lib/robotinit/initialized` 标记。
 - 清除 random-seed、NetworkManager 运行状态和 USB Device Mode MAC。
 - 清除日志、缓存、历史和临时文件。
+- 停止 code-server 并清除本机的 TLS 证书和私钥。镜像保留服务配置，目标机启动服务时会生成自己的一对证书和私钥。
 - 保留 hostname、SSH host key、Wi-Fi profile、用户密码和登录配置。
 - 完成后自动关机。
 
@@ -953,7 +955,21 @@ R36.5 的扩容脚本由 `nvidia-l4t-oem-config` 包提供。它的 `--check` �
 
 由于 SSH host key 已改变，管理主机再次连接相同 IP 时可能显示 `REMOTE HOST IDENTIFICATION HAS CHANGED`。这表示管理主机仍保存旧 key，不表示脚本执行失败。
 
-恢复并初始化后，可用 `sudo nvbootctrl dump-slots-info` 查看实际启动的 bootloader 版本。如果 `Capsule update status` 为 `2` 且 `Current version` 低于 `dpkg-query -W nvidia-l4t-bootloader` 显示的版本，可重新应用已安装包的固件，再重启验证。
+恢复并初始化后，用 `sudo nvbootctrl dump-slots-info` 查看实际启动的 bootloader 版本，并与 `dpkg-query -W nvidia-l4t-bootloader` 核对。不能只根据软件包版本认定固件已更新。
+
+**2026 年 12 月 14 日修正记录：** 旧镜像 `goldimage_26121401` 的 A 槽为 `36.5.0`、B 槽为 `36.5.2`，机器却选择 A 槽启动。这是软件包为 `36.5.2`、实际 bootloader 仍为 `36.5.0` 的原因。只在旧 A 槽重新应用固件没有解决版本差异。
+
+该旧镜像的实机修复流程是先启动已包含新固件的 B 槽：
+
+```bash
+sudo nvbootctrl set-active-boot-slot 1
+```
+
+```bash
+sudo reboot
+```
+
+重新登录，确认 `Current bootloader slot` 为 `B`、`Current version` 为 `36.5.2` 后，再更新旧 A 槽：
 
 ```bash
 sudo dpkg-reconfigure nvidia-l4t-bootloader
@@ -963,7 +979,7 @@ sudo dpkg-reconfigure nvidia-l4t-bootloader
 sudo reboot
 ```
 
-实机记录中，恢复后最初从 36.5.0 bootloader 启动。重新应用已安装的固件并重启后，`Current version` 为 36.5.2，`Capsule update status` 为 `1`。 [NVIDIA Bootloader 更新文档](https://docs.nvidia.com/jetson/archives/r36.5/DeveloperGuide/SD/Bootloader/UpdateAndRedundancy.html#manually-trigger-the-capsule-update)
+本次修复后 A、B 两个槽都实际启动了 `36.5.2`，`Capsule update status` 均为 `1`。基于修复后的母机重新制作的 `goldimage_26121402.tar` 已完成完整回刷验证：首次开机（A 槽）、`finalize.sh` 初始化重启以及切换 B 槽、切回 A 槽启动均直接进入 `36.5.2` 且 `Capsule update status` 为 `1`，无需再额外补跑固件更新命令。重新制作黄金镜像前必须确认两个槽均已更新，不能只检查当前槽。上面的切槽步骤只针对这个已确认 B 槽包含新固件的旧镜像，不应盲目用于其他镜像。 [NVIDIA Bootloader 更新文档](https://docs.nvidia.com/jetson/archives/r36.5/DeveloperGuide/SD/Bootloader/UpdateAndRedundancy.html#manually-trigger-the-capsule-update)
 
 ---
 
