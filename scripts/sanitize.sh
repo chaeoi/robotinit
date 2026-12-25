@@ -147,17 +147,58 @@ systemctl stop chrony.service 2>/dev/null || true
 systemctl stop bluetooth.service 2>/dev/null || true
 systemctl stop '*.timer' 2>/dev/null || true
 systemctl stop docker.service docker.socket containerd.service \
-  2>/dev/null || true
+  fwupd.service udisks2.service 2>/dev/null || true
 
-step "清理 code-server TLS 证书和私钥"
-systemctl stop 'code-server@*.service'
+step "清理 code-server TLS 证书和运行状态"
+systemctl stop 'code-server@*.service' 2>/dev/null || true
 for config_dir in /root/.config/code-server /home/*/.config/code-server; do
   [[ -d "$config_dir" ]] || continue
   rm -f "$config_dir"/{server.crt,server.key,server.crt.new,server.key.new}
 done
+for data_dir in /root/.local/share/code-server /home/*/.local/share/code-server; do
+  [[ -d "$data_dir" ]] || continue
+  # Preserve extensions, language pack cache (languagepacks.json, clp/), and User/{settings,argv}.json.
+  rm -f \
+    "$data_dir"/machineid \
+    "$data_dir"/coder.json \
+    "$data_dir"/heartbeat \
+    "$data_dir"/code-server-ipc.sock \
+    "$data_dir"/localhost.crt \
+    "$data_dir"/localhost.key \
+    "$data_dir"/User/machineid \
+    "$data_dir"/User/chatLanguageModels.json \
+    "$data_dir"/User/customBuiltinExtensionsCache.json \
+    "$data_dir"/User/systemExtensionsCache.json
+  rm -rf \
+    "$data_dir"/logs \
+    "$data_dir"/coder-logs \
+    "$data_dir"/CachedExtensionVSIXs \
+    "$data_dir"/CachedProfilesData \
+    "$data_dir"/agentSessionData \
+    "$data_dir"/Machine \
+    "$data_dir"/User/Backups \
+    "$data_dir"/User/History \
+    "$data_dir"/User/workspaceStorage \
+    "$data_dir"/User/caches \
+    "$data_dir"/User/globalStorage \
+    "$data_dir"/User/snippets
+done
+for runtime_dir in \
+  /root/.vscode-oss-shared /home/*/.vscode-oss-shared \
+  /root/.copilot /home/*/.copilot \
+  /root/.ros /home/*/.ros; do
+  [[ -e "$runtime_dir" ]] || continue
+  rm -rf "$runtime_dir"
+done
 
 step "清理机器身份"
 rm -f /var/lib/robotinit/initialized
+rmdir /var/lib/robotinit 2>/dev/null || true
+rm -f \
+  /var/lib/docker/engine-id \
+  /var/lib/fwupd/pki/client.pem \
+  /var/lib/fwupd/pki/secret.key \
+  /var/lib/fwupd/pending.db
 truncate -s 0 /etc/machine-id
 mkdir -p /var/lib/dbus
 ln -sfn /etc/machine-id /var/lib/dbus/machine-id
@@ -169,7 +210,11 @@ rm -f \
   /var/lib/libuuid/clock.txt
 
 step "清理硬件和系统运行状态"
-rm -f /opt/nvidia/l4t-usb-device-mode/mac-addresses
+rm -f \
+  /opt/nvidia/l4t-usb-device-mode/mac-addresses \
+  /var/lib/udisks2/mounted-fs-persistent
+rmdir /media/root 2>/dev/null || true
+rm -rf /var/lib/fwupd/metadata/lvfs/*
 
 for state_dir in \
   /var/lib/bluetooth \
@@ -205,7 +250,9 @@ fi
 
 rm -f \
   /var/lib/rsyslog/imjournal.state \
-  /var/lib/logrotate/status
+  /var/lib/logrotate/status \
+  /var/log/apt/eipp.log.xz \
+  /var/log/fontconfig.log
 
 if [[ -d /var/lib/docker/containers ]]; then
   find /var/lib/docker/containers -xdev -type f \
@@ -219,7 +266,7 @@ if ((PURGE_APT_LISTS)); then
 fi
 
 while IFS= read -r -d '' cache_dir; do
-  find "$cache_dir" -xdev -mindepth 1 -delete 2>/dev/null || true
+  rm -rf "$cache_dir" 2>/dev/null || true
 done < <(
   find /root /home -xdev -type d \
     \( \
@@ -228,10 +275,11 @@ done < <(
       -name '.nv' -o \
       -name '.bash_sessions' \
     \) \
-    -print0 2>/dev/null
+    -prune -print0 2>/dev/null
 )
 
 rm -rf \
+  /var/cache/fwupd/* \
   /var/cache/motd-news/* \
   /var/lib/update-notifier/updates-available \
   /var/lib/update-notifier/release-upgrade-available

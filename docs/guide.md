@@ -725,7 +725,39 @@ sudo install -D -m 0644 /tmp/code-server-override.conf \
 sudo systemctl daemon-reload
 ```
 
-### 7. 启用并启动服务
+### 7. 安装常用插件并设置中文与主题
+
+为当前用户预装简体中文语言包和 Git Graph 插件，并配置默认中文界面和内置 `Dark 2026` 主题：
+
+```bash
+code-server --install-extension ms-ceintl.vscode-language-pack-zh-hans
+```
+
+```bash
+code-server --install-extension mhutchie.git-graph
+```
+
+```bash
+mkdir -p /home/ubuntu/.local/share/code-server/User
+```
+
+```bash
+cat > /home/ubuntu/.local/share/code-server/User/argv.json <<'EOF'
+{
+    "locale": "zh-cn"
+}
+EOF
+```
+
+```bash
+cat > /home/ubuntu/.local/share/code-server/User/settings.json <<'EOF'
+{
+    "workbench.colorTheme": "Dark 2026"
+}
+EOF
+```
+
+### 8. 启用并启动服务
 
 ```bash
 sudo systemctl enable code-server@$USER
@@ -739,7 +771,7 @@ sudo systemctl restart code-server@$USER
 - `restart`：立即启动服务；如果服务已经运行，则重新创建进程以应用新的配置和 capability。
 - `$USER`：使用当前登录用户的 systemd 实例，正常情况下为 `ubuntu`。
 
-用 `systemctl is-active code-server@$USER` 确认服务已运行，再从同一局域网访问 `http://m00.local/` 或 Jetson 的 IP，请求会自动跳转到 `https://`。浏览器按默认信任设置会提示自签名证书警告。如果访问端使用系统代理，把设备的 `.local` 地址加入代理直连名单。
+用 `systemctl is-active code-server@$USER` 确认服务已运行，再从同一局域网访问 `http://m00.local/` 或 Jetson 的 IP，请求会自动跳转到 `https://`。浏览器按默认信任设置会提示自签名证书警告。如果访问端使用系统代理，把设备的 `.local` 地址加入代理直连名单。制作黄金镜像前通过浏览器访问一次，并在命令面板确认切换一次显示语言为中文（或生成 `languagepacks.json`），使 `clp/` 中文语言包缓存和 `Dark 2026` 主题生效。
 
 ---
 
@@ -767,7 +799,7 @@ curl -fsSL https://gitwarp.canghai.org/raw.githubusercontent.com/chaeoi/robotini
 - 清空 machine-id 并删除上次初始化的 `/var/lib/robotinit/initialized` 标记。
 - 清除 random-seed、NetworkManager 运行状态和 USB Device Mode MAC。
 - 清除日志、缓存、历史和临时文件。
-- 停止 code-server 并清除本机的 TLS 证书和私钥。镜像保留服务配置，目标机启动服务时会生成自己的一对证书和私钥。
+- 停止 code-server，清除本机的 TLS 证书、私钥以及运行日志、历史工作区和 `machineid`。镜像保留服务配置、已安装插件、`User/settings.json`、`User/argv.json` 和语言包缓存，目标机启动服务时会生成自己的一对证书和私钥。
 - 保留 hostname、SSH host key、Wi-Fi profile、用户密码和登录配置。
 - 完成后自动关机。
 
